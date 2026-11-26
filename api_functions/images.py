@@ -188,6 +188,17 @@ def get_single_image(filename: str):
     return FileResponse(path)
 
 
+def delete_single_image(filename: str) -> None:
+    filename = safe_filename(filename)
+    path = UPLOAD_DIR / filename
+
+    # Only image files this service stores; never folders or videos.
+    if path.suffix.lower() not in set(EXT_BY_MIME.values()) or not path.is_file():
+        raise HTTPException(status_code=404, detail="Image not found")
+
+    path.unlink()
+
+
 async def process_image(
     request: Request,
     file: UploadFile,

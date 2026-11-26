@@ -9,7 +9,7 @@ from api_functions.effects_api import (
     top_framing_form,
 )
 from api_functions.effects.layout import Framing
-from api_functions.images import process_image, upload_single_image, get_single_image
+from api_functions.images import process_image, upload_single_image, get_single_image, delete_single_image
 from api_functions.video_jobs import (
     create_recipe_video_job,
     get_recipe_video_job,
@@ -47,6 +47,11 @@ async def upload_image(request: Request, file: UploadFile = File(...), _: None =
 @app.get("/images/{filename}", name="get_image")
 def get_image(filename: str, _: None = Depends(require_token)):
     return get_single_image(filename)
+
+
+@app.delete("/images/{filename}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_image(filename: str, _: None = Depends(require_token)):
+    delete_single_image(filename)
 
 
 @app.post("/images/process")

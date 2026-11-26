@@ -244,6 +244,16 @@ curl -L \
   --output downloaded.jpg
 ```
 
+### `DELETE /images/{filename}`
+
+Deletes a stored image, for callers that only need a public URL for a short time. Returns `204`, or `404` if no image file has that name. It never removes folders or videos.
+
+```bash
+curl -X DELETE \
+  -H "Authorization: Bearer dev-token-change-me" \
+  "http://127.0.0.1:8764/images/my-image.jpg"
+```
+
 ### `GET /videos/{filename}`
 
 Fetches a stored video through the authenticated app route.
