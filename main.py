@@ -10,9 +10,11 @@ from api_functions.effects_api import (
 )
 from api_functions.effects.layout import Framing
 from api_functions.images import process_image, upload_single_image, get_single_image, delete_single_image
+from api_functions.story_videos import StoryVideoRequest, create_story_video_job, music_library
 from api_functions.video_jobs import (
     create_recipe_video_job,
     get_recipe_video_job,
+    get_video_job,
     start_video_job_scheduler,
     stop_video_job_scheduler,
 )
@@ -132,6 +134,25 @@ async def create_recipe_video_endpoint(
 @app.get("/videos/recipe/jobs/{job_id}", name="get_recipe_video_job")
 def get_recipe_video_job_endpoint(job_id: str, _: None = Depends(require_token)):
     return get_recipe_video_job(job_id)
+
+
+@app.post("/videos/story", status_code=status.HTTP_202_ACCEPTED)
+async def create_story_video_endpoint(
+    request: Request,
+    body: StoryVideoRequest,
+    _: None = Depends(require_token),
+):
+    return await create_story_video_job(request, body)
+
+
+@app.get("/videos/story/jobs/{job_id}", name="get_story_video_job")
+def get_story_video_job_endpoint(job_id: str, _: None = Depends(require_token)):
+    return get_video_job(job_id)
+
+
+@app.get("/videos/music")
+def list_music_endpoint(_: None = Depends(require_token)):
+    return music_library()
 
 
 @app.get("/videos/{filename}", name="get_video")

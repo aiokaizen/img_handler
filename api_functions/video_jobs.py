@@ -22,6 +22,7 @@ from api_functions.images import (
     slugified_filename,
 )
 from config.settings import (
+    MUSIC_DIR,
     PUBLIC_URL_TTL_SECONDS,
     UPLOAD_DIR,
     VIDEO_JOB_SWEEP_INTERVAL_SECONDS,
@@ -30,6 +31,7 @@ from config.settings import (
     WEBHOOK_MAX_ATTEMPTS,
     WEBHOOK_TIMEOUT_SECONDS,
 )
+from scripts.generate_recipe_story_video import StorySpec, StoryStep, generate_recipe_story_video
 from scripts.generate_recipe_tiktok_video import VALID_TRANSITIONS, generate_recipe_video
 
 
@@ -134,12 +136,14 @@ def sanitize_job(job: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "job_id": job["job_id"],
+        "kind": job_kind(job),
         "status": job["status"],
         "created_at": job["created_at"],
         "updated_at": job["updated_at"],
         "status_url": job["status_url"],
         "result": job.get("result"),
         "error": job.get("error"),
+        "warnings": job.get("warnings") or [],
         "callback": public_callback,
     }
 
@@ -152,11 +156,28 @@ def validate_callback_url(callback_url: str) -> str:
     return cleaned
 
 
-def build_callback_payload(job: dict[str, Any]) -> dict[str, Any]:
-    event = "video.recipe.completed" if job["status"] == "completed" else "video.recipe.failed"
+def new_callback_state(callback_url: str, callback_bearer_token: str) -> dict[str, Any]:
+    cleaned_url = validate_callback_url(callback_url) if (callback_url or "").strip() else ""
+    cleaned_token = (callback_bearer_token or "").strip()
     return {
-        "event": event,
+        "url": cleaned_url or None,
+        "bearer_token": cleaned_token or None,
+        "status": "pending" if cleaned_url else "disabled",
+        "attempts": 0,
+        "last_attempt_at": None,
+        "next_attempt_at": None,
+        "last_status_code": None,
+        "last_error": None,
+        "delivered_at": None,
+    }
+
+
+def build_callback_payload(job: dict[str, Any]) -> dict[str, Any]:
+    outcome = "completed" if job["status"] == "completed" else "failed"
+    return {
+        "event": f"video.{job_kind(job)}.{outcome}",
         "job_id": job["job_id"],
+        "kind": job_kind(job),
         "status": job["status"],
         "created_at": job["created_at"],
         "updated_at": job["updated_at"],
@@ -202,7 +223,7 @@ def schedule_generation(job_id: str) -> None:
 
     def run() -> None:
         try:
-            process_recipe_video_job(job_id)
+            process_video_job(job_id)
         finally:
             unmark_job_active(job_id, ACTIVE_JOB_IDS)
 
@@ -334,13 +355,101 @@ def build_video_result(base_url: str, stored_filename: str) -> dict[str, str]:
     }
 
 
-def process_recipe_video_job(job_id: str) -> None:
+def _open_image(path: str | None) -> Image.Image | None:
+    if not path:
+        return None
+    with Image.open(path) as image:
+        image.load()
+        return image.copy()
+
+
+def _render_recipe_job(job: dict[str, Any], target_path: Path) -> dict[str, Any]:
+    params = job["parameters"]
+    generate_recipe_video(
+        _open_image(job["source"]["path"]),
+        output_path=target_path,
+        title=params["title"],
+        subtitle=params["subtitle"],
+        ingredients=params["ingredients"],
+        ingredients_title=params["ingredients_title"],
+        brand=params["brand"],
+        title_duration=params["title_duration"],
+        ingredients_duration=params["ingredients_duration"],
+        transition=params["transition"],
+        transition_duration=params["transition_duration"],
+        fps=params["fps"],
+        zoom_peak=params["zoom_peak"],
+    )
+    return {"transition": params["transition"]}
+
+
+def _render_story_job(job: dict[str, Any], target_path: Path) -> dict[str, Any]:
+    params = job["parameters"]
+    sources = job.get("sources") or {}
+    steps = [
+        StoryStep(
+            headline=step["headline"],
+            detail=step.get("detail", ""),
+            image=_open_image(sources.get(f"step_{number}")),
+        )
+        for number, step in enumerate(params["steps"], start=1)
+    ]
+    spec = StorySpec(
+        title=params["title"],
+        subtitle=params["subtitle"],
+        brand=params["brand"],
+        style=params["style"],
+        accent_hex=params.get("accent_hex") or None,
+        steps=steps,
+        ingredients=params["ingredients"],
+        ingredients_title=params["ingredients_title"],
+        max_ingredients=params["max_ingredients"],
+        more_count=params.get("more_count"),
+        cta_title=params["cta_title"],
+        cta_detail=params["cta_detail"],
+        top_image=_open_image(sources.get("top")),
+        bottom_image=_open_image(sources.get("bottom")),
+        cover_image=_open_image(sources.get("cover")),
+        final_image=_open_image(sources.get("final")),
+        cover_duration=params["cover_duration"],
+        step_duration=params["step_duration"],
+        final_duration=params["final_duration"],
+        transition=params["transition"],
+        transition_duration=params["transition_duration"],
+        loop_back=params["loop_back"],
+        fps=params["fps"],
+    )
+    music_file = params.get("music_file")
+    details = generate_recipe_story_video(
+        spec,
+        output_path=target_path,
+        music_path=(MUSIC_DIR / music_file) if music_file else None,
+        music_volume=params.get("music_volume", 0.5),
+        music_start=params.get("music_start", 0.0),
+    )
+    return {"details": details, "warnings": job.get("warnings") or []}
+
+
+# kind -> (output file suffix, renderer). Jobs written before kinds existed are recipe jobs.
+JOB_KINDS = {
+    "recipe": ("_recipe.mp4", _render_recipe_job),
+    "story": ("_story.mp4", _render_story_job),
+}
+
+
+def job_kind(job: dict[str, Any]) -> str:
+    return job.get("kind") or "recipe"
+
+
+def process_video_job(job_id: str) -> None:
     job_snapshot = load_job(job_id)
     if job_snapshot.get("status") not in {"queued", "processing"}:
         return
 
+    kind = job_kind(job_snapshot)
     logger.info(
-        "Starting recipe video job job_id=%s callback_url=%s queued_for_seconds=%.2f",
+        "Starting %s video job job_id=%s callback_url=%s queued_for_seconds=%.2f",
+        kind,
         job_id,
         (job_snapshot.get("callback") or {}).get("url") or "-",
         job_age_seconds(job_snapshot),
@@ -358,33 +467,14 @@ def process_recipe_video_job(job_id: str) -> None:
 
     try:
         job = load_job(job_id)
-        source_path = Path(job["source"]["path"])
-        with Image.open(source_path) as image:
-            image.load()
-            loaded_image = image.copy()
-
+        suffix, renderer = JOB_KINDS[kind]
         stem = job["source"]["slug_stem"]
-        target_path = add_timestamp_if_exists(UPLOAD_DIR / f"{stem}_recipe.mp4")
-        params = job["parameters"]
+        target_path = add_timestamp_if_exists(UPLOAD_DIR / f"{stem}{suffix}")
 
-        generate_recipe_video(
-            loaded_image,
-            output_path=target_path,
-            title=params["title"],
-            subtitle=params["subtitle"],
-            ingredients=params["ingredients"],
-            ingredients_title=params["ingredients_title"],
-            brand=params["brand"],
-            title_duration=params["title_duration"],
-            ingredients_duration=params["ingredients_duration"],
-            transition=params["transition"],
-            transition_duration=params["transition_duration"],
-            fps=params["fps"],
-            zoom_peak=params["zoom_peak"],
-        )
+        extras = renderer(job, target_path)
 
         result = build_video_result(job["base_url"], target_path.name)
-        result["transition"] = params["transition"]
+        result.update(extras)
 
         completed_job = mutate_job(
             job_id,
@@ -399,7 +489,8 @@ def process_recipe_video_job(job_id: str) -> None:
             ),
         )
         logger.info(
-            "Completed recipe video job job_id=%s stored_filename=%s total_seconds=%.2f callback_url=%s",
+            "Completed %s video job job_id=%s stored_filename=%s total_seconds=%.2f callback_url=%s",
+            kind,
             job_id,
             target_path.name,
             job_age_seconds(completed_job),
@@ -422,7 +513,8 @@ def process_recipe_video_job(job_id: str) -> None:
             ),
         )
         logger.exception(
-            "Recipe video job failed job_id=%s total_seconds=%.2f callback_url=%s error=%s",
+            "%s video job failed job_id=%s total_seconds=%.2f callback_url=%s error=%s",
+            kind.capitalize(),
             job_id,
             job_age_seconds(failed_job),
             (failed_job.get("callback") or {}).get("url") or "-",
@@ -577,8 +669,7 @@ async def create_recipe_video_job(
         if "image" in locals():
             image.close()
 
-    cleaned_callback_url = validate_callback_url(callback_url) if callback_url.strip() else ""
-    cleaned_callback_token = callback_bearer_token.strip()
+    callback_state = new_callback_state(callback_url, callback_bearer_token)
 
     slug_name = slugified_filename(file.filename)
     stem = Path(slug_name).stem
@@ -589,20 +680,9 @@ async def create_recipe_video_job(
     source_path.write_bytes(data)
 
     created_at = now_utc_iso()
-    callback_state = {
-        "url": cleaned_callback_url or None,
-        "bearer_token": cleaned_callback_token or None,
-        "status": "pending" if cleaned_callback_url else "disabled",
-        "attempts": 0,
-        "last_attempt_at": None,
-        "next_attempt_at": None,
-        "last_status_code": None,
-        "last_error": None,
-        "delivered_at": None,
-    }
-
     payload = {
         "job_id": job_id,
+        "kind": "recipe",
         "status": "queued",
         "created_at": created_at,
         "updated_at": created_at,
@@ -635,12 +715,15 @@ async def create_recipe_video_job(
         "Queued recipe video job job_id=%s title=%r callback_url=%s ingredients=%s",
         job_id,
         title,
-        cleaned_callback_url or "-",
+        callback_state["url"] or "-",
         len(clean_ingredients),
     )
     schedule_generation(job_id)
     return sanitize_job(payload)
 
 
-def get_recipe_video_job(job_id: str) -> dict[str, Any]:
+def get_video_job(job_id: str) -> dict[str, Any]:
     return sanitize_job(load_job(job_id))
+
+
+get_recipe_video_job = get_video_job

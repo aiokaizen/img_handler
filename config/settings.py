@@ -26,3 +26,7 @@ VIDEO_JOB_WORKERS = int(os.getenv("VIDEO_JOB_WORKERS", "1"))
 VIDEO_JOB_SWEEP_INTERVAL_SECONDS = float(os.getenv("VIDEO_JOB_SWEEP_INTERVAL_SECONDS", "5"))
 WEBHOOK_TIMEOUT_SECONDS = float(os.getenv("WEBHOOK_TIMEOUT_SECONDS", "10"))
 WEBHOOK_MAX_ATTEMPTS = int(os.getenv("WEBHOOK_MAX_ATTEMPTS", "5"))
+
+# Licensed music tracks the story videos can use (POST /videos/story `music`).
+MUSIC_DIR = Path(os.getenv("MUSIC_DIR", str(UPLOAD_DIR.parent / "music")))
+MUSIC_EXTENSIONS = {".mp3", ".m4a", ".aac", ".wav", ".ogg"}

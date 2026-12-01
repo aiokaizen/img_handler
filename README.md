@@ -5,6 +5,7 @@
 - authenticated image upload
 - authenticated image processing with an editorial title card
 - authenticated recipe video generation from a single image
+- authenticated recipe story videos for Pinterest video pins (cover, steps, ingredients and a call to action), from image URLs, with optional music
 - authenticated image and video retrieval
 - temporary signed public URLs for uploaded media
 
@@ -232,6 +233,80 @@ The webhook body looks like this:
 ```
 
 If callback delivery fails, the service retries with backoff and keeps the retry state on the job record.
+
+### `POST /videos/story`
+
+Creates a short recipe story video for Pinterest video pins, from image URLs. Scenes, in order:
+
+1. The cover: the pin drawn by one of the pin designs (`style`), or a ready-made cover image. Frame 0 is the cover itself, so the pin looks like a normal pin until it plays.
+2. One to four step scenes: the step photo moving slowly over a text panel with "Step 1 of 3", a headline and one detail line.
+3. The end card: ingredient names (no amounts), "+ N more in the full recipe", and a call-to-action band.
+
+The video is 1000x1500 (2:3), H.264, about 15 seconds at the defaults (3 s cover, 2.6 s per step, 4 s end card, 0.4 s slide transitions), and ends by sliding back to the cover so the loop has no jump. All text is drawn on the frames, so it reads with the sound off. Music is optional.
+
+The body is JSON. Images are downloaded when the request arrives, from public http(s) hosts only:
+
+- `top_image_url` is required unless `cover_image_url` is given. A failed download returns `422`.
+- `bottom_image_url`, `final_image_url` and each step's `image_url` are optional. If one fails to download, the job still runs: a step without a photo shows a crop of the top image, a missing bottom photo becomes a tighter crop of the top image, and the end card falls back to the bottom or top photo. Each fallback is listed in `warnings`.
+
+Fields:
+
+- `title`, `subtitle`, `brand`: drawn on the cover; `brand` also sits under the end card.
+- `style`: the cover design, also used for the step panels and end card. One of `ruled_band` (default), `boxed_banner`, `double_frame`, `band_footer`, `diagonal_script`, `frosted_glass`, `black_bar`.
+- `accent_hex`: optional accent color (`#rrggbb`) instead of the style's own.
+- `steps`: 1 to 4 items of `{headline, detail, image_url}`. Keep headlines to about 40 characters, start them with a verb, and leave quantities and temperatures out: those are what the visit is for. Headlines over 2 lines are shrunk, then cut with an ellipsis.
+- `ingredients`: names only, most important first. The first `max_ingredients` (default 10, at most 12) are shown; `more_count` overrides the "+ N more" number, which otherwise counts the rest of the list.
+- `ingredients_title` (default "What you need"), `cta_title` (default "Full recipe with amounts"), `cta_detail` (default "Tap Visit").
+- `music`: empty for no sound (default), a file name from the music library, or `auto` to pick one. `music_volume` 0 to 1 (default 0.5), `music_start` seconds into the track. Short tracks loop; the music fades in and out.
+- `cover_duration` (1 to 8), `step_duration` (1.5 to 6), `final_duration` (2 to 10), `transition` (`slide_left`, `fade`, `cut`), `transition_duration` (0.1 to 1), `loop_back` (default true), `fps` (24 to 60).
+- `name`: output file stem (defaults to the title, slugified).
+- `callback_url`, `callback_bearer_token`: same webhook behavior as `/videos/recipe`.
+
+Unknown fields are refused with `422`, so a misspelt field name doesn't pass silently.
+
+```bash
+curl -X POST "http://127.0.0.1:8764/videos/story" \
+  -H "Authorization: Bearer dev-token-change-me" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "Easy Chicken Croquettes",
+    "subtitle": "Creamy inside, golden outside",
+    "brand": "example.com",
+    "style": "boxed_banner",
+    "top_image_url": "https://example.com/croquettes.jpg",
+    "bottom_image_url": "https://example.com/shape-the-croquettes.jpg",
+    "steps": [
+      {"headline": "Brown the ground chicken", "detail": "with garlic, salt and pepper", "image_url": "https://example.com/cook-the-chicken.jpg"},
+      {"headline": "Fold it into a creamy sauce", "detail": "then chill until firm", "image_url": "https://example.com/combine.jpg"},
+      {"headline": "Shape, bread and fry", "detail": "until golden and crisp"}
+    ],
+    "ingredients": ["Ground chicken", "Panko breadcrumbs", "Butter", "Flour", "Milk", "Egg", "Garlic powder", "Onion powder", "Dried parsley", "Vegetable oil", "Salt", "Black pepper"],
+    "music": "auto",
+    "callback_url": "https://example.com/hooks/img-handler"
+  }'
+```
+
+The response is the same job object as `/videos/recipe` (`202 Accepted`), with `"kind": "story"` and a `warnings` list. The finished job's `result` also carries `details` (duration, frame count, which steps fell back to a crop, the music track) and the `warnings`. Webhook events are `video.story.completed` and `video.story.failed`.
+
+Rendering takes about 25 seconds per video on an Apple M-series laptop with one worker; the server's time depends on its CPU.
+
+To render without the API, give the same JSON (image fields may be local paths or URLs) to the CLI:
+
+```bash
+python -m scripts.generate_recipe_story_video spec.json --output out.mp4 [--music track.mp3 --music-volume 0.5]
+```
+
+### `GET /videos/story/jobs/{job_id}`
+
+Same as `GET /videos/recipe/jobs/{job_id}`. Either route returns any job.
+
+### `GET /videos/music`
+
+Lists the music library: the audio files (`.mp3`, `.m4a`, `.aac`, `.wav`, `.ogg`) in `MUSIC_DIR`, default `/var/lib/img_handler/music`. Put licensed tracks there by hand; `music` in `/videos/story` names one of them.
+
+```json
+{"count": 2, "tracks": ["acoustic-morning.mp3", "kitchen-swing.mp3"]}
+```
 
 ### `GET /images/{filename}`
 

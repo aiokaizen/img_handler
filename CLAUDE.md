@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-`img_handler` is a FastAPI service for food-blog media generation: authenticated image upload, editorial title-card image processing, and async recipe video generation. It runs behind Nginx with Uvicorn on `127.0.0.1:8764`, managed by systemd. Protected app routes use a static Bearer token; Nginx serves signed (`md5`+`expires`) temporary public URLs for media.
+`img_handler` is a FastAPI service for food-blog media generation: authenticated image upload, editorial title-card image processing, pin effects, async recipe videos, and async recipe story videos for Pinterest video pins. It runs behind Nginx with Uvicorn on `127.0.0.1:8764`, managed by systemd. Protected app routes use a static Bearer token; Nginx serves signed (`md5`+`expires`) temporary public URLs for media.
 
 ## Common commands
 
@@ -67,6 +67,17 @@ Webhooks:
 - Non-2xx or network errors trigger `mark_retry`: `status=retry_scheduled`, `next_attempt_at` = now + `compute_retry_delay_seconds(attempts)` (exponential, capped at 300s), up to `WEBHOOK_MAX_ATTEMPTS` (default 5). After max, `status=failed`.
 - `sanitize_job` strips `bearer_token` before returning job state over the API — never leak it in responses or logs.
 
+### Job kinds
+
+Every job has a `kind` (`recipe` or `story`; jobs written before kinds existed have none and count as `recipe`). `JOB_KINDS` in `video_jobs.py` maps a kind to its output suffix and renderer; `process_video_job` is the one entry point the sweeper calls. Webhook events are `video.<kind>.completed` / `video.<kind>.failed`, so `/videos/recipe` callers still get `video.recipe.*`. New fields on job responses (`kind`, `warnings`) are additive; don't rename existing ones, n8n workflows read them.
+
+### Story videos (`POST /videos/story`)
+
+- `api_functions/story_videos.py`: the JSON request model (`extra="forbid"`, so misspelt fields fail loudly), music resolution, and job creation. Images are downloaded at request time so a dead link is reported at once: the top image (and the cover, when it's the only cover source) must download (`422` otherwise); step, bottom and final images fall back to crops of the top image, recorded in `warnings`.
+- `api_functions/remote_media.py`: the only place that fetches URLs. Public addresses only, checked again on every redirect. Reuse `fetch_image` for any new URL input rather than calling `urlopen` directly.
+- `scripts/generate_recipe_story_video.py`: the renderer (also a CLI that takes the same JSON). Scenes are cover (drawn by the pin effects at `pin_2x3`, or a supplied cover), step scenes, and the end card; `Theme` derives step-panel and end-card colors and fonts from the cover style. Frame 0 is the cover, and the last transition slides back to it so Pinterest's loop is seamless. Keep the frame 2:3.
+- Music: licensed tracks live in `MUSIC_DIR` (default `/var/lib/img_handler/music`, read-only use, inside the systemd StateDirectory). `mix_music` runs the imageio-ffmpeg binary after encoding; the track loops if short and fades in and out. `GET /videos/music` lists the library.
+
 ### Image processing (`api_functions/img_processing.py`)
 
 `apply_title_layout` composes the editorial title card. `VALID_POSITIONS = {top, center, bottom}`, `VALID_THEMES = {warm_light, sage, mocha}`, `VALID_TITLE_ALIGNS = {center, left}`. Fonts are loaded from DejaVu paths under `/usr/share/fonts/truetype/dejavu/`; `load_font` falls back to PIL default if missing. `process_image` always re-encodes output as JPEG quality 92.
@@ -79,7 +90,7 @@ Webhooks:
 
 ### Config (`config/settings.py`)
 
-All runtime config is env-driven. Notable: `AUTH_TOKEN`, `PUBLIC_LINK_SECRET` (must match Nginx), `UPLOAD_DIR`, `VIDEO_JOBS_DIR`, `VIDEO_JOB_WORKERS`, `VIDEO_JOB_SWEEP_INTERVAL_SECONDS`, `WEBHOOK_TIMEOUT_SECONDS`, `WEBHOOK_MAX_ATTEMPTS`, `PUBLIC_URL_TTL_SECONDS` (default 10 days).
+All runtime config is env-driven. Notable: `AUTH_TOKEN`, `PUBLIC_LINK_SECRET` (must match Nginx), `UPLOAD_DIR`, `MUSIC_DIR`, `VIDEO_JOBS_DIR`, `VIDEO_JOB_WORKERS`, `VIDEO_JOB_SWEEP_INTERVAL_SECONDS`, `WEBHOOK_TIMEOUT_SECONDS`, `WEBHOOK_MAX_ATTEMPTS`, `PUBLIC_URL_TTL_SECONDS` (default 10 days).
 
 ## Deployment notes
 
