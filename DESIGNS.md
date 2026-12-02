@@ -129,7 +129,7 @@ References: Bang Bang Rice Bowls, Cheesy Stuffed Meatloaf Bites, Creamy Pumpkin 
 | `boxed_banner` | inset box with a heavy black border | Poppins Bold caps | tan banner across the box's bottom border, white italic caps | `#d7af6f` banner |
 | `double_frame` | inset panel with an inner hairline frame | Luckiest Guy caps | light Montserrat kicker line above the title | `#1e1e1e` frame |
 | `band_footer` | plain full-width band | Montserrat ExtraBold caps | solid footer strip at the bottom of the pin | `#000000` footer |
-| `diagonal_script` | band tilted 13.5° up to the right, colored edges | Montserrat ExtraBold caps | Kaushan Script sticker with a white outline on the band's top edge | `#6b2410` edges + script |
+| `diagonal_script` | band tilted 13.5° up to the right, colored edges | Montserrat ExtraBold caps | Kaushan Script sticker with a white outline on the band's top edge (a subtitle too long for one line becomes a two-line sticker) | `#6b2410` edges + script |
 
 **Text:** titles wrap to the fewest lines that fit, with line widths balanced. A newline in `title` forces a break. Long titles get one extra line before shrinking further.
 

@@ -451,20 +451,34 @@ def _diagonal_script(image_top, image_bottom, size, *, title, subtitle, accent, 
     _paste_rotated(canvas, strip, center=(cx, cy), degrees=DIAGONAL_TILT_DEGREES)
 
     if subtitle:
-        script = _layout(subtitle, SCRIPT, cap=h * 0.037 * ss, max_w=w * 0.62 * ss)
-        line = script.lines[0]
+        # A subtitle too long for one line wraps, and every line is drawn (centered),
+        # so the sticker grows upward instead of dropping words.
+        script = _layout(subtitle, SCRIPT, cap=h * 0.037 * ss, max_w=w * 0.62 * ss, pitch=1.3)
         # The brush face is lighter than the reference sticker: fatten it with a
         # same-color stroke, then wrap everything in a white outline.
         weight = max(1, round(w * 0.0022)) * ss
         stroke = max(2, round(w * 0.009)) * ss + weight
-        left, top, right, bottom = script.font.getbbox(line, anchor="ls", stroke_width=stroke)
-        layer = Image.new("RGBA", (right - left + 2 * stroke, bottom - top + 2 * stroke), (0, 0, 0, 0))
+        boxes = [script.font.getbbox(line, anchor="ls", stroke_width=stroke) for line in script.lines]
+        left = min(box[0] for box in boxes)
+        right = max(box[2] for box in boxes)
+        top = boxes[0][1]
+        extra = (len(script.lines) - 1) * script.pitch
+        bottom = extra + boxes[-1][3]
+        layer_w = right - left + 2 * stroke
+        layer = Image.new("RGBA", (layer_w, bottom - top + 2 * stroke), (0, 0, 0, 0))
         layer_draw = ImageDraw.Draw(layer)
-        origin = (stroke - left, stroke - top)
-        layer_draw.text(origin, line, font=script.font, fill=WHITE, anchor="ls", stroke_width=stroke, stroke_fill=WHITE)
-        layer_draw.text(origin, line, font=script.font, fill=accent, anchor="ls", stroke_width=weight, stroke_fill=accent)
+        origins = [
+            ((layer_w - box[0] - box[2]) / 2, stroke - top + i * script.pitch)
+            for i, box in enumerate(boxes)
+        ]
+        # All outlines first, so one line's white outline never covers another line's letters.
+        for origin, line in zip(origins, script.lines):
+            layer_draw.text(origin, line, font=script.font, fill=WHITE, anchor="ls", stroke_width=stroke, stroke_fill=WHITE)
+        for origin, line in zip(origins, script.lines):
+            layer_draw.text(origin, line, font=script.font, fill=accent, anchor="ls", stroke_width=weight, stroke_fill=accent)
         # Sit the sticker's center just above the band's top edge, along the band normal.
-        lift = band_h / ss / 2 + h * 0.016
+        # Extra lines stack above the first line's spot.
+        lift = band_h / ss / 2 + h * 0.016 + extra / ss / 2
         center = (cx - math.sin(theta) * lift, cy - math.cos(theta) * lift)
         _paste_rotated(canvas, layer, center=center, degrees=DIAGONAL_TILT_DEGREES + DIAGONAL_SCRIPT_EXTRA_TILT)
 
